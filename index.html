@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>J.A.R.V.I.S</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="J.A.R.V.I.S">
+<style>
+body{margin:0;height:100dvh;box-sizing:border-box;padding:max(12px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom));background:#05080d;color:#00cfff;font-family:-apple-system,sans-serif;display:flex;flex-direction:column;gap:10px;text-align:center}
+h1{margin:0;font-size:24px;letter-spacing:8px}
+#log{flex:1;overflow:auto;text-align:left;font-size:17px;white-space:pre-wrap}
+#log p{margin:8px 0}#log .me{color:#cfe9f5;text-align:right}
+#mic{width:110px;height:110px;flex:none;margin:auto;border-radius:50%;border:3px solid #00cfff;background:none;color:#00cfff;font-size:18px;box-shadow:0 0 30px #00cfff}
+#mic.on{background:#00cfff;color:#05080d}
+.r{display:flex;gap:8px}
+input{flex:1;min-width:0;font-size:16px;padding:12px;background:#0b1520;color:#fff;border:1px solid #00cfff;border-radius:10px}
+.r button,#k{background:none;border:1px solid #00cfff;color:#00cfff;border-radius:10px;padding:10px 14px;font-size:15px}
+</style></head><body>
+<h1>J.A.R.V.I.S</h1>
+<div id="log"></div>
+<button id="mic">Gapirish</button>
+<div class="r"><input id="t" placeholder="Yoki yozing…"><button id="s">Yuborish</button></div>
+<button id="k">API kalit</button>
+<script>
+const $=id=>document.getElementById(id), hist=[];
+const API='https://generativelanguage.googleapis.com/v1beta/models/';
+let ctx, rec, busy=false;
+const store={get(){try{return localStorage.getItem('key')||''}catch(e){return ''}},set(v){try{localStorage.setItem('key',v)}catch(e){}}};
+let key=store.get();
+function add(text,me){const p=document.createElement('p');p.textContent=text;if(me)p.className='me';$('log').appendChild(p);$('log').scrollTop=1e9;return p}
+$('k').onclick=()=>{const v=prompt('Gemini API kalitini qo‘ying:');if(v){key=v.trim();store.set(key);add('Kalit saqlandi.')}};
+function unlock(){ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume()}
+async function call(model,body){
+  const r=await fetch(API+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error?.message||r.status);
+  return d.candidates?.[0]?.content?.parts||[];
+}
+async function ask(part){
+  if(!key){add('Avval “API kalit” tugmasini bosing.');return}
+  if(busy)return; busy=true;
+  const wait=add('O‘ylayapman…');
+  const body={systemInstruction:{parts:[{text:'Sen J.A.R.V.I.S ismli yordamchisan. Faqat o‘zbek tilida (lotin yozuvida) javob ber. Savolni chuqur o‘ylab, aniq va qisqa javob ber. Bilmasang, ochiq ayt.'}]},contents:[...hist,{role:'user',parts:[part]}]};
+  try{
+    let parts;
+    try{parts=await call('gemini-3.8-flash',body)}catch(e){parts=await call('gemini-3.5-flash-lite',body)}
+    const a=parts.filter(p=>p.text&&!p.thought).map(p=>p.text).join('').replace(/[*#]/g,'');
+    hist.push({role:'user',parts:[part.text?part:{text:'(ovozli savol)'}]},{role:'model',parts:[{text:a}]});
+    if(!part.text)hist.splice(-2,1,{role:'user',parts:[part]});
+    while(hist.length>8)hist.shift();
+    wait.textContent=a;
+    speak(a).catch(e=>add('Ovoz chiqmadi: '+e.message));
+  }catch(e){wait.textContent='Xato: '+e.message}
+  busy=false;
+}
+async function speak(text){
+  const parts=await call('gemini-3.8-flash-lite-tts',{contents:[{parts:[{text}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Charon'}}}}});
+  const d=parts.find(p=>p.inlineData).inlineData;
+  const u=Uint8Array.from(atob(d.data),c=>c.charCodeAt(0));
+  let buf;
+  if(u[0]===82&&u[1]===73){buf=await ctx.decodeAudioData(u.buffer)}
+  else{const v=new DataView(u.buffer),n=u.length>>1;buf=ctx.createBuffer(1,n,24000);const c=buf.getChannelData(0);for(let i=0;i<n;i++)c[i]=v.getInt16(i*2,true)/32768}
+  const s=ctx.createBufferSource();s.buffer=buf;s.connect(ctx.destination);s.start();
+}
+function send(){const v=$('t').value.trim();if(!v||busy)return;unlock();add(v,true);$('t').value='';ask({text:v})}
+$('s').onclick=send;$('t').onkeydown=e=>{if(e.key==='Enter')send()};
+$('mic').onclick=async()=>{
+  unlock();
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  if(busy)return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true}), chunks=[];
+    rec=new MediaRecorder(stream);
+    rec.ondataavailable=e=>chunks.push(e.data);
+    rec.onstop=async()=>{
+      stream.getTracks().forEach(t=>t.stop());
+      $('mic').className='';$('mic').textContent='Gapirish';
+      const blob=new Blob(chunks,{type:rec.mimeType});
+      const url=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(blob)});
+      add('🎤 Ovozli savol',true);
+      ask({inlineData:{mimeType:blob.type.split(';')[0],data:url.split(',').pop()}});
+    };
+    rec.start();$('mic').className='on';$('mic').textContent='To‘xtatish';
+  }catch(e){add('Mikrofon ishlamadi: '+e.message)}
+};
+add('Salom! Men J.A.R.V.I.S. Tugmani bosib gapiring yoki yozing.');
+</script>
+</body></html>
